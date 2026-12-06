@@ -1,0 +1,49 @@
+# Terraform: generated working data, state, plans, and local variable files.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Ansible: local runtime data and vault credentials.
+.ansible/
+*.retry
+.vault-pass
+vault-password*
+**/*vault.yml
+**/*vault.yaml
+
+# Kubernetes clients and local cluster state.
+.kube/
+**/kubeconfig
+**/kubeconfig.*
+*.kubeconfig
+
+# SOPS/age and decrypted secret material. Encrypted SOPS manifests remain trackable.
+*.agekey
+age-identity.txt
+.sops-age-keys.txt
+*.dec.yaml
+*.dec.yml
+*.decrypted.yaml
+*.decrypted.yml
+*.plaintext.yaml
+*.plaintext.yml
+
+# Private keys, local environment files, and editor/OS noise.
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
