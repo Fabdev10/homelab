@@ -11,6 +11,39 @@ Repository for building a personal, documented, and reproducible Kubernetes home
 
 The hardware and operating-system details above were provided for this project; IP addresses, actual connectivity, and operational details still need to be verified. High availability, a NAS, and a third node are out of scope.
 
+## Architecture Diagram
+
+```mermaid
+flowchart TB
+  Git["Git repository<br/>desired state"]
+  Flux["FluxCD (planned)"]
+  Git -->|desired state| Flux
+
+  subgraph LAN["Home network — Wi-Fi (connectivity to verify)"]
+    subgraph ControlHost["Control-plane laptop · Lenovo G50-70"]
+      Ansible["Ansible runner"]
+      CP["Ubuntu 22.04.5 LTS<br/>K3s control plane (planned)"]
+    end
+
+    subgraph WorkerHost["Worker host · Windows 11 + VirtualBox"]
+      Host["Windows 11"]
+      Worker["Ubuntu Server 24.04.4 LTS VM<br/>K3s worker (planned)"]
+      Host --> Worker
+    end
+
+    Cilium["Cilium CNI (planned)"]
+    CP <-->|cluster traffic over Wi-Fi| Worker
+    Cilium -. provides pod networking .-> CP
+    Cilium -. provides pod networking .-> Worker
+    Ansible -. configures .-> CP
+    Ansible -. configures over LAN .-> Worker
+  end
+
+  Flux -->|reconciles through Kubernetes API| CP
+```
+
+The diagram shows the intended design, not a deployed configuration. Node-to-node connectivity over Wi-Fi and the VirtualBox bridged adapter still need to be verified.
+
 ## Planned Stack
 
 - K3s for Kubernetes, with Cilium as the CNI; bootstrap options must be defined and validated before implementation.
