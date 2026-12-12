@@ -1,6 +1,6 @@
 # Homelab GitOps
 
-Repository didattico per costruire un'infrastruttura Kubernetes homelab personale, documentata e riproducibile. L'obiettivo è applicare Infrastructure as Code e GitOps mantenendo separati provisioning dei nodi e stato Kubernetes.
+Repository per costruire un'infrastruttura Kubernetes homelab personale, documentata e riproducibile. L'obiettivo è applicare Infrastructure as Code e GitOps mantenendo separati provisioning dei nodi e stato Kubernetes.
 
 Questa fase contiene la struttura del repository e la documentazione; non configura né installa componenti nel cluster.
 
