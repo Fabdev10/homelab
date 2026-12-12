@@ -2,6 +2,8 @@
 
 Power availability and behavior after power is restored have not yet been verified. No UPS or other equipment is assumed.
 
+The cluster currently has one physical control-plane node and one VM worker. The worker host and VirtualBox environment must remain available for the worker to operate.
+
 ## Information to Gather
 
 - Approximate power consumption of the Lenovo G50-70 and Windows host while the VM is running.

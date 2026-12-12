@@ -2,20 +2,49 @@
 
 ## Current State
 
-Both nodes are expected to be on the same home network. The control plane uses Wi-Fi; the worker is a VirtualBox VM using a bridged adapter over the Windows 11 host's Intel AX211 Wi-Fi. Connectivity between the nodes and bridge behavior have not yet been verified.
+- `k8s-master`: kubeadm control plane.
+- `gitops-worker`: Kubernetes worker in a VirtualBox VM.
+- Tailscale provides overlay connectivity between the machines.
+- Calico v3.28.0 is the CNI.
+- Pod CIDR: `10.244.0.0/16`.
+- Calico uses IP-in-IP with `ipipMode: Always`.
+- Calico manages Pod networking and routing between nodes.
+- Communication between nodes depends on Tailscale allowing the IP-in-IP protocol in its policy.
+
+Tailscale and Calico operate at different levels: Tailscale connects the machines, while Calico builds and routes the Kubernetes Pod network across those machines.
+
+## Logical Schema
+
+```mermaid
+flowchart LR
+  Master["k8s-master<br/>kubeadm control plane"]
+  Worker["gitops-worker<br/>Kubernetes worker"]
+  Pods["Pod network 10.244.0.0/16"]
+
+  Master <-->|Tailscale overlay| Worker
+  Master -. IP-in-IP Always .-> Pods
+  Worker -. IP-in-IP Always .-> Pods
+  Pods -. Calico routing .-> Master
+  Pods -. Calico routing .-> Worker
+```
+
+Exact host, overlay and Pod IP addresses are not stored in this repository.
+
+## Policy Requirements
+
+- Tailscale must permit IP-in-IP traffic required for inter-node Calico communication.
+- Host, Pod and Service connectivity must be tested bidirectionally after network-policy or overlay changes.
+- Do not assume firewall, bridge or host behavior; verify it before changing restrictions.
+- Do not commit private IP addresses, Tailscale addresses, keys or tokens.
 
 ## Details to Verify
 
-- LAN subnet, gateway, DHCP server, and DHCP range.
-- Addresses assigned to both nodes and whether DHCP reservations are available; this document does not define static addresses.
-- Bidirectional connectivity between the control plane and worker, and name resolution.
-- Any client/AP isolation, VLANs, firewall rules, or router filtering.
-- VirtualBox Wi-Fi bridge stability and behavior after restarting the host or VM.
-- Available DNS services and the future method for resolving names under `home.arpa`.
-- Wi-Fi coverage and limitations for inter-node traffic and services exposed on the LAN.
+- Effective Tailscale policy and explicit authorization of IP-in-IP traffic.
+- VirtualBox connectivity and stability, including behavior after host or VM restart.
+- Hostname resolution and bidirectional node reachability.
+- Kubernetes Service CIDR and firewall behavior.
+- Internal DNS and the future resolution mechanism for `home.arpa`.
+- Whether a `LoadBalancer` implementation is appropriate and reachable.
+- Inter-node MTU, latency and packet behavior if troubleshooting shows degradation.
 
-## Design Constraints
-
-The cluster network must be designed for Cilium; Wi-Fi is not assumed to meet low-latency or high-reliability requirements. A Kubernetes `LoadBalancer` service is not automatically reachable just because the nodes are on the LAN. Verify the router, Wi-Fi network, and bridge before choosing an address-advertisement method.
-
-Kubernetes CIDRs, ports/firewall rules, service addresses, DNS configuration, and network manifests have not yet been defined. `home.arpa` is the planned internal domain; no services are configured here.
+Observed values describe the current environment, not immutable requirements. Re-verify them before upgrades or topology changes.

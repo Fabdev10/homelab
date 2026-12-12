@@ -1,101 +1,133 @@
 # Homelab GitOps
 
-Repository for building a personal, documented, and reproducible Kubernetes homelab. The goal is to learn and apply GitOps and Infrastructure as Code with a setup suited to two machines and limited resources. This phase contains only the repository structure and documentation; it does not configure or install any components.
+Repository didattico per costruire un'infrastruttura Kubernetes homelab personale, documentata e riproducibile. L'obiettivo è applicare Infrastructure as Code e GitOps mantenendo separati provisioning dei nodi e stato Kubernetes.
 
-## Hardware Architecture
+Questa fase contiene la struttura del repository e la documentazione; non configura né installa componenti nel cluster.
 
-| Role | Hardware and operating system | Intended use |
-|---|---|---|
-| Control plane | Lenovo G50-70, Intel i5-4210U, 5.7 GB RAM, 465 GB HDD, Ubuntu 22.04.5 LTS, Wi-Fi | K3s control-plane node and Ansible management host |
-| Worker | Lenovo host running Windows 11 and VirtualBox; Ubuntu Server 24.04.4 LTS VM, 8 GB RAM, 4 CPUs, 60 GB virtual disk, bridged networking over Intel AX211 Wi-Fi; Linux user `gitops` | K3s worker node |
+## Architettura reale
 
-The hardware and operating-system details above were provided for this project; IP addresses, actual connectivity, and operational details still need to be verified. High availability, a NAS, and a third node are out of scope.
+| Ruolo | Nodo | Sistema | Caratteristiche osservate |
+|---|---|---|---|
+| Control plane | `k8s-master` | Ubuntu Server 22.04.5 LTS | Lenovo G50-70; Kubernetes v1.30.14 installato tramite kubeadm; Calico v3.28.0 |
+| Worker | `gitops-worker` | Ubuntu Server 24.04.5 LTS in VM VirtualBox | Kubernetes v1.30.14; runtime containerd |
 
-## Architecture Diagram
+Il cluster usa il presente Kubernetes basato su **kubeadm**. Calico è il CNI e usa IP-in-IP con `ipipMode: Always`. Il Pod CIDR è `10.244.0.0/16`. Tailscale collega le due macchine attraverso una rete overlay; la comunicazione tra i nodi deve consentire il protocollo IP-in-IP nella policy Tailscale.
+
+Questi dati descrivono lo stato osservato. Non costituiscono automaticamente requisiti da mantenere immutabili o versioni da aggiornare in modo indiscriminato.
+
+## Schema architetturale
 
 ```mermaid
 flowchart TB
-  Git["Git repository<br/>desired state"]
-  Flux["FluxCD (planned)"]
-  Git -->|desired state| Flux
+  Git["Repository Git<br/>stato desiderato"]
+  Flux["FluxCD<br/>già installato nel cluster"]
+  Old["Vecchio repo gitops-lab"]
+  New["Repository Fabdev10/homelab"]
 
-  subgraph LAN["Home network — Wi-Fi (connectivity to verify)"]
-    subgraph ControlHost["Control-plane laptop · Lenovo G50-70"]
-      Ansible["Ansible runner"]
-      CP["Ubuntu 22.04.5 LTS<br/>K3s control plane (planned)"]
+  subgraph Machines["Macchine dell'homelab"]
+    subgraph Master["k8s-master"]
+      Kubeadm["kubeadm control plane"]
+      CalicoM["Calico CNI"]
     end
 
-    subgraph WorkerHost["Worker host · Windows 11 + VirtualBox"]
-      Host["Windows 11"]
-      Worker["Ubuntu Server 24.04.4 LTS VM<br/>K3s worker (planned)"]
-      Host --> Worker
+    subgraph Worker["gitops-worker"]
+      Containerd["containerd"]
+      CalicoW["Calico CNI"]
     end
-
-    Cilium["Cilium CNI (planned)"]
-    CP <-->|cluster traffic over Wi-Fi| Worker
-    Cilium -. provides pod networking .-> CP
-    Cilium -. provides pod networking .-> Worker
-    Ansible -. configures .-> CP
-    Ansible -. configures over LAN .-> Worker
   end
 
-  Flux -->|reconciles through Kubernetes API| CP
+  Tailscale["Rete Tailscale tra i nodi"]
+  Old -->|collegamento Flux attuale| Flux
+  New -. futura migrazione controllata .-> Flux
+  Flux -->|reconciliation| Kubeadm
+  Kubeadm <-->|IP-in-IP su rete Tailscale| Worker
+  Master --- Tailscale
+  Worker --- Tailscale
+  CalicoM -. pod networking .-> Kubeadm
+  CalicoW -. pod networking .-> Containerd
 ```
 
-The diagram shows the intended design, not a deployed configuration. Node-to-node connectivity over Wi-Fi and the VirtualBox bridged adapter still need to be verified.
+Tailscale fornisce connettività overlay tra le macchine; Calico gestisce il networking dei Pod e il routing tra i nodi. Non devono essere documentati indirizzi personali, IP privati, token, chiavi o altri dati sensibili.
 
-## Planned Stack
+## Stato Flux e migrazione futura
 
-- K3s for Kubernetes, with Cilium as the CNI; bootstrap options must be defined and validated before implementation.
-- Ansible for node provisioning and configuration.
-- Terraform where it provides real value; it is not assumed to manage hardware or network resources without a suitable API.
-- FluxCD for GitOps reconciliation.
-- SOPS and age for secrets encrypted in the repository; private keys and plaintext values must not be committed.
-- cert-manager, Gateway API, and an internal self-signed CA for certificates and internal routing.
-- Tailscale for remote access, designed without publicly exposing services.
-- Internal DNS under `home.arpa`.
-- An existing blog app as the first application.
+FluxCD è già installato nel cluster. Attualmente è collegato al repository di laboratorio `gitops-lab`, non al repository `Fabdev10/homelab`.
 
-Versions, charts, images, and Kubernetes APIs are not pinned in this phase; they must be selected based on the official documentation current at implementation time.
+La migrazione del collegamento GitOps verso `Fabdev10/homelab` è una fase futura da pianificare e eseguire in modo controllato. Durante lo sviluppo attuale non si devono cancellare né modificare risorse Flux esistenti, applicare manifest o cambiare il collegamento al repository.
 
-## Goals and Architectural Decisions
+## Stack previsto
 
-- GitOps-first for Kubernetes resources, with node configuration kept separate from application manifests.
-- A readable, relatively flat structure, separating the foundational platform (`platform/infra`) from operational components (`platform/ops`).
-- Explicit Flux dependencies using `dependsOn`, following the roadmap below.
-- CRDs and the resources that depend on them will be managed in separate stages to make initial bootstrap reliable.
-- Decisions should remain understandable and proportionate to a single-control-plane cluster with limited resources.
+- Kubernetes installato con kubeadm.
+- Calico come CNI per networking dei Pod e routing IP-in-IP.
+- Tailscale per connettività overlay tra i nodi.
+- containerd come runtime del worker.
+- FluxCD per la riconciliazione GitOps.
+- Ansible per il provisioning dei nodi, mantenuto separato dai manifest Kubernetes.
+- Terraform solo dove esiste un reale vantaggio e un provider/API utilizzabile.
+- SOPS + age per i segreti cifrati nel repository; le identità age restano locali.
+- cert-manager, Gateway API e una CA interna per certificati e routing interno.
+- Vault ed External Secrets da valutare se coerenti con la struttura e la progressione del progetto.
+- Observability con Grafana e gli strumenti scelti nella fase corrispondente.
+- Applicazione blog come prima applicazione.
 
-## Limitations and Risks
+## Obiettivi e decisioni
 
-- A single control plane is a single point of failure; this is not an HA cluster.
-- The nodes communicate over Wi-Fi. Latency, packet loss, client/AP isolation, and VirtualBox bridge stability may affect the cluster.
-- A `LoadBalancer` service cannot be assumed to be reachable on the home network: addressing, L2 advertisement, and Wi-Fi behavior must be verified before choosing a solution.
-- The control plane has limited RAM and an HDD; workloads, logging, and observability must be sized carefully.
-- Without a public domain, DNS and TLS are limited to the internal environment. The self-signed CA requires its root certificate to be distributed to and explicitly trusted by clients.
-- Backups, recovery, power, and node reachability still need to be designed and verified.
+- Gestire la configurazione Kubernetes con Infrastructure as Code e GitOps.
+- Separare il provisioning dei nodi dai manifest applicati al cluster.
+- Usare una struttura leggibile, separando `platform/infra` da `platform/ops`.
+- Esplicitare le dipendenze di Flux con `dependsOn`.
+- Installare i CRD separatamente dalle risorse che li utilizzano.
+- Procedere per piccoli incrementi verificabili e proporzionati a un singolo control plane.
+- Trattare versioni di componenti, chart e API come informazioni da verificare al momento dell'implementazione.
 
-## Repository Structure
+## Limitazioni e rischi
 
-- `ansible/`: inventory, playbooks, and roles for node management.
-- `infra/terraform/`: any infrastructure that can be managed reproducibly through a provider or API.
-- `kubernetes/clusters/home/flux-system/`: the cluster's GitOps entry point.
-- `kubernetes/namespaces/`, `network-policies/`, `core/`, `secrets/`: cluster foundations and shared configuration.
-- `kubernetes/platform/infra/` and `platform/ops/`: platform components separated by dependencies and responsibilities.
-- `kubernetes/observability/` and `kubernetes/apps/blog-app/`: observability and the first application.
-- `docs/`: network, device, and power documentation.
+- Un singolo control plane è un punto unico di guasto.
+- Il worker dipende dalla macchina Windows 11 host e da VirtualBox.
+- Il worker è esposto indirettamente alla connettività, alla sospensione e alla stabilità della macchina host.
+- Il control plane ha risorse limitate e un HDD; osservability, log e workload devono essere dimensionati con attenzione.
+- Tailscale deve consentire il traffico IP-in-IP richiesto da Calico.
+- Senza dominio pubblico, DNS e TLS resteranno principalmente interni.
+- Backup, recovery, alimentazione e procedure di upgrade restano da verificare e documentare.
 
-The `.gitkeep` placeholders keep empty directories in the repository; they are not operational configuration.
+## Struttura del repository
 
-## Roadmap
+- `ansible/`: inventory, playbook e ruoli per il provisioning dei nodi.
+- `infra/terraform/`: infrastruttura gestibile con provider o API.
+- `kubernetes/clusters/home/flux-system/`: entry point GitOps previsto.
+- `kubernetes/namespaces/`, `network-policies/`, `core/`, `secrets/`: fondamenta del cluster.
+- `kubernetes/platform/infra/` e `kubernetes/platform/ops/`: componenti separati per responsabilità e dipendenze.
+- `kubernetes/observability/` e `kubernetes/apps/blog-app/`: osservability e prima applicazione.
+- `docs/`: dispositivi, rete e alimentazione.
 
-1. Verify the home network, devices, power, and administrative access; update the `docs/` files.
-2. Define node provisioning and the Ansible inventory without storing credentials in the repository.
-3. Decide on and document K3s and Cilium bootstrap after verifying compatibility and official documentation.
-4. Prepare Terraform only for resources that can actually be managed and are useful in this environment.
-5. Install Flux and establish staged dependencies: `namespaces` → `network-policies` → `core` → `secrets` → `platform/infra` → `platform/ops` → `observability` → `apps` → optional future `llm`.
-6. Separate CRD installation from creation of the resources that use those CRDs, and test a clean bootstrap.
-7. Integrate `home.arpa` DNS, Gateway API, cert-manager, the internal CA, Tailscale, and the blog app as needed and after verifying versions.
-8. Document backups, recovery, upgrades, and operational procedures.
+I placeholder `.gitkeep` conservano le directory vuote e non sono configurazione operativa.
 
-Work through each phase in verifiable increments. This repository does not authorize software installation or system changes.
+## Roadmap GitOps
+
+Procedere nella seguente progressione graduale:
+
+1. **Namespaces** — base per isolamento organizzativo e prerequisito dei successivi componenti.
+2. **Network Policies** — restrizioni da introdurre solo dopo aver definito il traffico richiesto da namespace e workload.
+3. **Core services** — servizi condivisi necessari al cluster.
+4. **Secrets con SOPS + age** — seguire namespace e servizi già stabilizzati; mantenere le chiavi private fuori dal repository.
+5. **Platform infrastructure** — CRD e componenti infrastrutturali come cert-manager, CA interna e Gateway API.
+6. **Platform operations** — componenti operativi da introdurre dopo le infrastrutture da cui dipendono; valutare Vault ed External Secrets solo se necessari e coerenti.
+7. **Observability** — Grafana e strumenti correlati dopo l'esistenza dei servizi da monitorare.
+8. **Applications** — applicazioni utente, a partire dal blog.
+
+Dipendenze da verificare esplicitamente:
+
+- Gateway API dipende dall'infrastruttura rete; cert-manager dipende dalle relative API e dalla validazione dei domini.
+- Secrets deve precedere i componenti che consumano segreti, eccetto i segreti bootstrap gestiti separatamente.
+- CRD e configurazioni delle relative risorse devono essere introdotte in fasi distinte.
+- Observability dipende dai workload e dai canali di metriche/log effettivamente disponibili.
+- Il blog è dipendente da networking, routing, certificati e configurazione dei segreti applicativi.
+
+Attività futura dedicata alla migrazione controllata:
+
+- Verificare il repository, i sorgenti e le Kustomization Flux attualmente collegati a `gitops-lab`.
+- Preparare il nuovo repository e un piano di migrazione reversibile.
+- Cambiare il collegamento solo dopo approvazione esplicita e verifica di dipendenze e stato del cluster.
+- Non eseguire questa migrazione nella fase documentale corrente.
+
+Ogni fase richiede output verificabili. Questo repository non autorizza installazioni software, cambiamenti di sistema o applicazione di manifest.
