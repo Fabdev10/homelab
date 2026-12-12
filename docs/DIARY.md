@@ -1,0 +1,407 @@
+# Homelab — Development Diary
+
+Registro cronologico delle attività, delle decisioni architetturali, dei problemi incontrati e delle relative soluzioni.
+
+**Periodo:** 2026 — aggiornato al 12 dicembre 2026  
+**Repository:** `Fabdev10/homelab`  
+**Branch:** `main`
+
+---
+
+## 1. Obiettivo e impostazione del progetto
+
+Il progetto nasce con l'obiettivo di costruire un homelab Kubernetes personale, documentato e progressivamente automatizzato.
+
+Gli obiettivi principali sono:
+
+- Approfondire Kubernetes attraverso un'infrastruttura reale.
+- Applicare Infrastructure as Code.
+- Gestire la configurazione Kubernetes tramite GitOps.
+- Separare il provisioning delle macchine dalla configurazione del cluster.
+- Sperimentare strumenti DevOps e Platform Engineering.
+- Documentare problemi, decisioni e procedure per rendere il progetto riproducibile.
+
+Il progetto prende ispirazione da `yuriy-kovalchuk/Homelab`, con adattamenti per due nodi e risorse hardware limitate.
+
+Una decisione importante è stata mantenere l'infrastruttura Kubernetes già funzionante con kubeadm e Calico, evitando una migrazione non necessaria a K3s e Cilium.
+
+## 2. Preparazione delle macchine
+
+### Control plane
+
+Macchina fisica Lenovo G50-70:
+
+- Ubuntu Server 22.04.5 LTS.
+- Hostname `k8s-master`.
+- Kubernetes installato tramite kubeadm.
+- Ruolo control plane.
+
+### Worker
+
+Macchina virtuale VirtualBox:
+
+- Ubuntu Server 24.04.x.
+- Hostname `gitops-worker`.
+- 4 CPU e 8 GB RAM nella configurazione documentata.
+- Disco virtuale da 60 GB.
+- Scheda di rete Bridged.
+- OpenSSH installato.
+
+La VM è ospitata su una macchina Windows 11.
+
+### Problemi e considerazioni
+
+La configurazione del worker ha richiesto la ricreazione della VM Ubuntu dopo aver perso l'accesso alla precedente installazione.
+
+È stato necessario ripetere l'installazione di Ubuntu Server, configurare l'accesso SSH e verificare la connettività dalla macchina host.
+
+La rete Bridged è stata scelta per consentire alla VM di partecipare alla rete locale come macchina separata.
+
+**Nota:** la cronologia disponibile non contiene tutti i comandi dell'installazione iniziale di Ubuntu e della configurazione VirtualBox. Non vengono quindi riportati comandi ricostruiti a posteriori.
+
+## 3. Kubernetes e networking
+
+### Configurazione realizzata
+
+- Kubernetes v1.30.14.
+- kubeadm.
+- Calico v3.28.0.
+- Calico IP-in-IP con `ipipMode: Always`.
+- Pod CIDR `10.244.0.0/16`.
+- Tailscale per la connettività privata tra i nodi.
+- containerd sul worker.
+
+Tailscale e Calico svolgono ruoli differenti:
+
+- Tailscale collega le macchine.
+- Calico gestisce la rete dei Pod e il traffico tra i nodi.
+
+### Problema: traffico Calico bloccato da Tailscale
+
+Durante il troubleshooting è emerso che la connettività Tailscale tra le macchine funzionava, ma il traffico IP-in-IP necessario a Calico non veniva correttamente consentito.
+
+La causa individuata era la policy ACL di Tailscale, che non autorizzava il protocollo IP-in-IP (protocollo IP 4) tra i nodi.
+
+**Soluzione:**
+
+Sono state aggiunte autorizzazioni esplicite nella policy Tailscale per consentire il traffico IP-in-IP tra master e worker in entrambe le direzioni.
+
+Comandi di diagnostica utilizzati:
+
+```bash
+sudo tailscale status
+sudo tailscale ping 100.71.19.121
+sudo iptables -vnL cali-INPUT
+```
+
+Dopo la correzione, la comunicazione tra un Pod sul worker e CoreDNS sul master è stata verificata con ping 3/3.
+
+**Risultato:** connettività tra i Pod ripristinata senza sostituire il CNI o modificare l'architettura Kubernetes.
+
+## 4. Creazione del repository
+
+È stato creato il repository GitHub:
+
+`Fabdev10/homelab`
+
+Il repository è stato inizialmente organizzato per separare:
+
+- `ansible/`: inventory, playbook e ruoli.
+- `infra/terraform/`: infrastruttura gestibile tramite Terraform.
+- `kubernetes/`: manifest e configurazioni Kubernetes.
+- `docs/`: documentazione tecnica.
+
+Il repository locale è stato collegato al repository GitHub e configurato per lavorare sul branch `main`.
+
+L'autenticazione SSH è stata configurata tramite chiave Ed25519.
+
+Verifica:
+
+```bash
+ssh -T git@github.com
+```
+
+L'autenticazione è stata completata correttamente.
+
+### Commit principali
+
+| Commit | Descrizione |
+|---|---|
+| `6850c78` | Inizializzazione repository |
+| `69729c1` | Diagramma architetturale README |
+| `bac2784` | Allineamento architettura a kubeadm e Calico |
+| `4fdc360` | Manifest iniziali bootstrap GitOps |
+| `f7c702a` | Gestione NetworkPolicy tramite GitOps |
+
+## 5. Prima installazione Flux e vecchio repository
+
+Flux era già installato nel cluster prima del collegamento al nuovo repository.
+
+Versioni installate:
+
+| Componente | Versione |
+|---|---|
+| Flux | v2.3.0 |
+| source-controller | v1.3.0 |
+| kustomize-controller | v1.3.0 |
+| helm-controller | v1.0.1 |
+| notification-controller | v1.3.0 |
+
+La configurazione iniziale utilizzava il repository `Fabdev10/gitops-lab`.
+
+Erano presenti due GitRepository riferiti al vecchio progetto:
+
+- `flux-system`, tramite SSH.
+- `gitops-lab`, tramite HTTPS.
+
+La vecchia Kustomization `flux-system` gestiva il percorso `./clusters/dev`.
+
+## 6. Problema con la blog application
+
+La precedente applicazione `blog-app`, gestita tramite HelmRelease nel namespace `dev`, presentava problemi durante il deploy.
+
+Problemi rilevati:
+
+- Pod in `ImagePullBackOff`.
+- HelmRelease in stato `Unknown`.
+- Errore `MissingRollbackTarget` durante il tentativo di upgrade.
+
+È stata presa la decisione di dismettere l'applicazione per concentrarsi sulla struttura GitOps del nuovo repository.
+
+Comando utilizzato:
+
+```bash
+kubectl delete helmrelease blog-app -n dev
+```
+
+Il controller Helm ha rimosso le risorse applicative associate.
+
+È stato conservato il Secret `ghcr-secret`, insieme al namespace `dev`.
+
+## 7. Migrazione al nuovo repository homelab
+
+Il 12 dicembre 2026 è stata completata la migrazione della gestione GitOps dal vecchio repository al nuovo:
+
+`https://github.com/Fabdev10/homelab.git`
+
+### 7.1 Nuovo GitRepository
+
+È stato creato il GitRepository `homelab` nel namespace `flux-system`, con branch `main`.
+
+Configurazione:
+
+```yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: homelab
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: https://github.com/Fabdev10/homelab.git
+  ref:
+    branch: main
+```
+
+### 7.2 Nuova Kustomization principale
+
+È stata creata la Kustomization `homelab`, che utilizza:
+
+```yaml
+path: ./kubernetes/clusters/home/flux-system
+```
+
+La riconciliazione è configurata con intervallo di 10 minuti e `prune: false`.
+
+### 7.3 Separazione delle NetworkPolicy
+
+È stata introdotta una Kustomization dedicata:
+
+`network-policies`
+
+Percorso:
+
+```text
+kubernetes/network-policies/
+```
+
+Policy gestite:
+
+- `allow-egress`
+- `allow-scraping`
+- `allow-webhooks`
+
+Le NetworkPolicy preesistenti erano inizialmente associate alla vecchia Kustomization. Per trasferirne la gestione, sono state rimosse le etichette di ownership precedenti e successivamente riconciliate dalla nuova Kustomization.
+
+Verifica dell'ownership:
+
+```bash
+kubectl get networkpolicy -n flux-system \
+  -o custom-columns=NAME:.metadata.name,OWNER:.metadata.labels.kustomize\\.toolkit\\.fluxcd\\.io/name
+```
+
+Le tre policy risultavano associate a `network-policies`.
+
+### 7.4 Validazione dei manifest
+
+Prima della riconciliazione sono state eseguite verifiche locali e lato API server:
+
+```bash
+kubectl kustomize kubernetes/clusters/home/flux-system
+
+kubectl apply --dry-run=server -k kubernetes/clusters/home/flux-system
+```
+
+Le verifiche hanno avuto esito positivo.
+
+## 8. Dismissione della vecchia configurazione GitOps
+
+La vecchia Kustomization `flux-system` era stata sospesa e configurata con `prune: false`.
+
+Prima della rimozione è stato verificato l'inventario:
+
+```bash
+kubectl get helmreleases,helmcharts,kustomizations -A -o yaml
+```
+
+Non risultavano HelmRelease o HelmChart attivi che richiedessero i vecchi repository.
+
+### 8.1 Rimozione del GitRepository duplicato
+
+È stato eliminato il riferimento HTTPS al vecchio repository:
+
+```bash
+kubectl delete gitrepository gitops-lab -n flux-system
+```
+
+### 8.2 Protezione dei componenti Flux
+
+La vecchia Kustomization possedeva ancora le etichette:
+
+```text
+kustomize.toolkit.fluxcd.io/name
+kustomize.toolkit.fluxcd.io/namespace
+```
+
+Le risorse principali erano:
+
+- I quattro Deployment dei controller.
+- I Service dei controller.
+- I ServiceAccount dei controller.
+- Tre ClusterRole.
+- Due ClusterRoleBinding.
+- La ResourceQuota `critical-pods-flux-system`.
+
+Per evitare che la vecchia ownership interferisse con la dismissione, sono state rimosse le due etichette dalle risorse interessate.
+
+Esempio per i Deployment:
+
+```bash
+kubectl label deployments -n flux-system \
+  helm-controller kustomize-controller notification-controller source-controller \
+  kustomize.toolkit.fluxcd.io/name- \
+  kustomize.toolkit.fluxcd.io/namespace-
+```
+
+Le stesse operazioni sono state eseguite sulle altre risorse.
+
+Durante alcuni comandi `kubectl label` sono comparsi errori `NotFound` perché erano stati passati nomi appartenenti a tipologie di risorse differenti. Le risorse effettivamente esistenti sono state aggiornate e verificate separatamente.
+
+Le risorse non sono state eliminate: sono stati modificati esclusivamente i metadati di ownership.
+
+Le CRD Flux e i namespace `flux-system` e `dev` sono stati conservati.
+
+### 8.3 Rimozione della vecchia Kustomization
+
+Dopo aver verificato:
+
+- `suspend: true`;
+- `prune: false`;
+- controller ancora funzionanti;
+- nuova configurazione GitOps Ready;
+
+è stata eliminata la vecchia Kustomization:
+
+```bash
+flux delete kustomization flux-system -n flux-system
+```
+
+Con `prune: false`, la rimozione della Kustomization non ha comportato la cancellazione delle risorse del suo inventario.
+
+### 8.4 Rimozione del vecchio GitRepository
+
+Dopo la rimozione della Kustomization è stato eliminato anche il vecchio riferimento SSH:
+
+```bash
+kubectl delete gitrepository flux-system -n flux-system
+```
+
+Il vecchio progetto `gitops-lab` non è più collegato al cluster.
+
+## 9. Verifica finale — 12 dicembre 2026
+
+Sono stati eseguiti i seguenti controlli:
+
+```bash
+flux check
+
+flux get kustomizations -n flux-system
+
+kubectl get gitrepositories -n flux-system
+
+kubectl get pods -n flux-system
+```
+
+Risultati:
+
+- Flux installato e funzionante.
+- Tutte le CRD presenti.
+- Tutti e quattro i controller in stato `Running`, `1/1`.
+- GitRepository `homelab` in stato Ready.
+- Kustomization `homelab` in stato Ready.
+- Kustomization `network-policies` in stato Ready.
+- Nessun riferimento residuo al vecchio repository.
+
+L'unica segnalazione è relativa alla CLI locale Flux v2.3.0, che suggerisce l'aggiornamento. I controlli dei componenti nel cluster sono comunque passati.
+
+## 10. Stato attuale e prossime attività
+
+Al 12 dicembre 2026 il progetto dispone di:
+
+- Cluster kubeadm a due nodi.
+- Calico come CNI.
+- Tailscale per la connettività tra le macchine.
+- Flux installato e funzionante.
+- Repository `Fabdev10/homelab` come sorgente GitOps.
+- Bootstrap GitOps funzionante.
+- NetworkPolicy gestite attraverso una Kustomization dedicata.
+
+Le prossime fasi previste sono:
+
+1. Consolidare la struttura Terraform/Terragrunt.
+2. Automatizzare il provisioning dei nodi con Ansible.
+3. Organizzare namespaces e network policies.
+4. Introdurre progressivamente i servizi core.
+5. Gestire i segreti tramite SOPS + age.
+6. Valutare cert-manager, Gateway API e gli altri componenti platform.
+7. Integrare observability.
+8. Introdurre nuovamente applicazioni utente, come il blog.
+
+---
+
+## Nota sulla cronologia
+
+Questo diario riporta le attività ricostruibili dalle sessioni di lavoro e dagli output del cluster.
+
+Non tutti i comandi della preparazione iniziale delle macchine e dell'installazione Kubernetes sono disponibili nella cronologia. Per questo motivo non vengono inventate procedure o comandi non verificati.
+
+Il documento dovrà essere aggiornato durante le successive fasi del progetto, registrando per ogni problema:
+
+- Sintomo osservato.
+- Diagnosi.
+- Tentativi effettuati.
+- Soluzione adottata.
+- Comandi utilizzati.
+- Verifica del risultato.
+
+Il diario documenta ciò che è stato realmente fatto, distinguendolo da ciò che è ancora pianificato.

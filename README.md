@@ -21,8 +21,8 @@ Questi dati descrivono lo stato osservato. Non costituiscono automaticamente req
 flowchart TB
   Git["Repository Git<br/>stato desiderato"]
   Flux["FluxCD<br/>già installato nel cluster"]
-  Old["Vecchio repo gitops-lab"]
-  New["Repository Fabdev10/homelab"]
+  Old["Vecchio repo gitops-lab (dismesso)"]
+  New["Repository Fabdev10/homelab (attivo)"]
 
   subgraph Machines["Macchine dell'homelab"]
     subgraph Master["k8s-master"]
@@ -37,8 +37,8 @@ flowchart TB
   end
 
   Tailscale["Rete Tailscale tra i nodi"]
-  Old -->|collegamento Flux attuale| Flux
-  New -. futura migrazione controllata .-> Flux
+  Old -. collegamento dismesso .-> Flux
+  New -->|sorgente GitOps attuale| Flux
   Flux -->|reconciliation| Kubeadm
   Kubeadm <-->|IP-in-IP su rete Tailscale| Worker
   Master --- Tailscale
@@ -49,11 +49,19 @@ flowchart TB
 
 Tailscale fornisce connettività overlay tra le macchine; Calico gestisce il networking dei Pod e il routing tra i nodi. Non devono essere documentati indirizzi personali, IP privati, token, chiavi o altri dati sensibili.
 
-## Stato Flux e migrazione futura
+## Stato Flux e GitOps
 
-FluxCD è già installato nel cluster. Attualmente è collegato al repository di laboratorio `gitops-lab`, non al repository `Fabdev10/homelab`.
+FluxCD è installato e funzionante nel cluster ed è collegato al repository `Fabdev10/homelab`.
 
-La migrazione del collegamento GitOps verso `Fabdev10/homelab` è una fase futura da pianificare e eseguire in modo controllato. Durante lo sviluppo attuale non si devono cancellare né modificare risorse Flux esistenti, applicare manifest o cambiare il collegamento al repository.
+Il bootstrap GitOps è attivo tramite:
+
+- `GitRepository/homelab`, che segue il branch `main`.
+- `Kustomization/homelab`, che gestisce l'entry point GitOps.
+- `Kustomization/network-policies`, dedicata alle NetworkPolicy.
+
+La migrazione dal precedente repository `gitops-lab` è stata completata il 12 dicembre 2026. I vecchi riferimenti GitOps sono stati rimossi dopo aver protetto le risorse Flux esistenti. I controller Flux e le CRD sono stati conservati.
+
+Le due Kustomization attuali utilizzano `prune: false`. Le modifiche future alla gestione delle risorse dovranno essere introdotte e verificate progressivamente.
 
 ## Stack previsto
 
@@ -123,11 +131,6 @@ Dipendenze da verificare esplicitamente:
 - Observability dipende dai workload e dai canali di metriche/log effettivamente disponibili.
 - Il blog è dipendente da networking, routing, certificati e configurazione dei segreti applicativi.
 
-Attività futura dedicata alla migrazione controllata:
-
-- Verificare il repository, i sorgenti e le Kustomization Flux attualmente collegati a `gitops-lab`.
-- Preparare il nuovo repository e un piano di migrazione reversibile.
-- Cambiare il collegamento solo dopo approvazione esplicita e verifica di dipendenze e stato del cluster.
-- Non eseguire questa migrazione nella fase documentale corrente.
+Migrazione GitOps completata il 12 dicembre 2026: il cluster utilizza ora `Fabdev10/homelab` come sorgente GitOps. I dettagli delle operazioni e delle verifiche sono registrati in `docs/DIARY.md`.
 
 Ogni fase richiede output verificabili. Questo repository non autorizza installazioni software, cambiamenti di sistema o applicazione di manifest.
