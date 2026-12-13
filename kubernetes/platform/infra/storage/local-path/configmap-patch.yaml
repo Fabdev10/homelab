@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: local-path-config
+  namespace: local-path-storage
+data:
+  config.json: |-
+    {
+      "nodePathMap": [
+        {
+          "node": "gitops-worker",
+          "paths": [
+            "/opt/local-path-provisioner"
+          ]
+        },
+        {
+          "node": "k8s-master",
+          "paths": []
+        }
+      ]
+    }

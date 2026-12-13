@@ -4,3 +4,4 @@ resources:
   - gitrepository.yaml
   - kustomization-homelab.yaml
   - kustomization-network-policies.yaml
+  - kustomization-platform-infra.yaml
