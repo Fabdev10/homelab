@@ -389,6 +389,103 @@ Le prossime fasi previste sono:
 
 ---
 
+## 11. Storage locale con Local Path Provisioner — 13 dicembre 2026
+
+### 11.1 Implementazione
+
+È stato introdotto il [Rancher Local Path Provisioner](https://github.com/rancher/local-path-provisioner), versione `v0.0.38`, per fornire volumi persistenti locali ai workload Kubernetes.
+
+L'installazione è gestita interamente tramite Flux e Kustomize, senza applicazione manuale dei manifest al cluster.
+
+Struttura:
+
+- `kubernetes/platform/infra/storage/local-path/upstream.yaml`: manifest upstream del componente.
+- `kubernetes/platform/infra/storage/local-path/storageclass-patch.yaml`: personalizzazione della StorageClass.
+- `kubernetes/platform/infra/storage/local-path/configmap-patch.yaml`: configurazione dei percorsi locali.
+- `kubernetes/platform/infra/storage/local-path/kustomization.yaml`: composizione dei manifest.
+- `kubernetes/platform/infra/kustomization.yaml`: entry point della platform infrastructure.
+
+### 11.2 Configurazione dello storage
+
+È stata configurata la StorageClass `local-path` con:
+
+- Provisioner: `rancher.io/local-path`.
+- `volumeBindingMode: WaitForFirstConsumer`.
+- `reclaimPolicy: Retain`.
+- `allowedTopologies` limitata al nodo `gitops-worker`.
+
+Il percorso utilizzato sul worker è:
+
+`/opt/local-path-provisioner`
+
+Il nodo `k8s-master` è esplicitamente escluso dalla configurazione `nodePathMap`, con `paths: []`.
+
+Questa configurazione evita che i volumi vengano creati sul control plane e concentra lo storage locale sul worker.
+
+### 11.3 Gestione tramite Flux
+
+È stata introdotta la Kustomization Flux `platform-infra`, che riconcilia il percorso:
+
+`./kubernetes/platform/infra`
+
+La configurazione è stata verificata con:
+
+- GitRepository `homelab` in stato Ready.
+- Kustomization `platform-infra` in stato Ready.
+- Deployment `local-path-provisioner` in esecuzione.
+
+La configurazione utilizza `prune: false`, coerentemente con la strategia conservativa adottata nel progetto.
+
+### 11.4 Test funzionale
+
+È stato aggiunto un test GitOps nel percorso:
+
+`kubernetes/tests/storage/local-path/`
+
+Il test comprende:
+
+- PVC `local-path-test-pvc`, con richiesta di 1 GiB.
+- Pod `local-path-test`, basato su BusyBox.
+- Scrittura di un file nella directory montata dal volume.
+
+Il test è stato riconciliato tramite la Kustomization Flux `storage-test`.
+
+Risultati verificati:
+
+- PVC in stato `Bound`.
+- PV dinamico creato correttamente.
+- Pod in stato `Running`.
+- Pod schedulato su `gitops-worker`.
+- File `test.txt` scritto e letto correttamente dal Pod.
+- Stesso file leggibile direttamente dal filesystem del worker.
+
+Il PV generato presenta:
+
+- `hostPath` sul filesystem del worker.
+- Node affinity verso `gitops-worker`.
+- `persistentVolumeReclaimPolicy: Retain`.
+
+Il test ha quindi verificato l'intero percorso: richiesta PVC, provisioning dinamico, mount nel Pod e persistenza effettiva sul nodo.
+
+### 11.5 Limitazioni e considerazioni
+
+Lo storage è locale al worker e non è replicato sugli altri nodi.
+
+La policy `Retain` conserva il PV e i dati quando viene eliminato il PVC, ma non costituisce un sistema di backup. La successiva gestione dei PV in stato `Released` richiede un intervento amministrativo.
+
+Il provisioning upstream crea le directory con permessi `0777`. Questa impostazione è accettabile per il test iniziale, ma dovrà essere rivalutata prima di utilizzare lo storage per dati importanti.
+
+La capacità dichiarata nel PVC rappresenta la richiesta Kubernetes e non garantisce, da sola, un limite fisico di spazio sul filesystem.
+
+### 11.6 Commit
+
+Le modifiche sono state registrate nei seguenti commit:
+
+- `dacc7fe` — `feat: add local path provisioner via Flux`
+- `645186c` — `test: add local path storage validation`
+
+Entrambi sono stati pubblicati sul branch `main` del repository `Fabdev10/homelab`.
+
 ## Nota sulla cronologia
 
 Questo diario riporta le attività ricostruibili dalle sessioni di lavoro e dagli output del cluster.

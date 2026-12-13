@@ -2,7 +2,7 @@
 
 Repository per costruire un'infrastruttura Kubernetes homelab personale, documentata e riproducibile. L'obiettivo è applicare Infrastructure as Code e GitOps mantenendo separati provisioning dei nodi e stato Kubernetes.
 
-Questa fase contiene la struttura del repository e la documentazione; non configura né installa componenti nel cluster.
+Il repository descrive e gestisce progressivamente l'infrastruttura Kubernetes tramite Infrastructure as Code e GitOps. Flux riconcilia già alcune componenti del cluster; le attività non ancora implementate sono indicate come pianificate.
 
 ## Architettura reale
 
@@ -11,7 +11,7 @@ Questa fase contiene la struttura del repository e la documentazione; non config
 | Control plane | `k8s-master` | Ubuntu Server 22.04.5 LTS | Lenovo G50-70; Kubernetes v1.30.14 installato tramite kubeadm; Calico v3.28.0 |
 | Worker | `gitops-worker` | Ubuntu Server 24.04.5 LTS in VM VirtualBox | Kubernetes v1.30.14; runtime containerd |
 
-Il cluster usa il presente Kubernetes basato su **kubeadm**. Calico è il CNI e usa IP-in-IP con `ipipMode: Always`. Il Pod CIDR è `10.244.0.0/16`. Tailscale collega le due macchine attraverso una rete overlay; la comunicazione tra i nodi deve consentire il protocollo IP-in-IP nella policy Tailscale.
+Il cluster usa Kubernetes basato su **kubeadm**. Calico è il CNI e usa IP-in-IP con `ipipMode: Always`. Il Pod CIDR è `10.244.0.0/16`. Tailscale collega le due macchine attraverso una rete overlay; la comunicazione tra i nodi deve consentire il protocollo IP-in-IP nella policy Tailscale.
 
 Questi dati descrivono lo stato osservato. Non costituiscono automaticamente requisiti da mantenere immutabili o versioni da aggiornare in modo indiscriminato.
 
@@ -51,32 +51,45 @@ Tailscale fornisce connettività overlay tra le macchine; Calico gestisce il net
 
 ## Stato Flux e GitOps
 
-FluxCD è installato e funzionante nel cluster ed è collegato al repository `Fabdev10/homelab`.
-
 Il bootstrap GitOps è attivo tramite:
 
 - `GitRepository/homelab`, che segue il branch `main`.
-- `Kustomization/homelab`, che gestisce l'entry point GitOps.
+- `Kustomization/homelab`, entry point GitOps.
 - `Kustomization/network-policies`, dedicata alle NetworkPolicy.
+- `Kustomization/platform-infra`, dedicata all'infrastruttura della piattaforma.
+- `Kustomization/storage-test`, dedicata ai test dello storage.
+
+Tra i componenti già gestiti tramite Flux è presente Rancher Local Path Provisioner `v0.0.38`.
+
+La StorageClass `local-path` utilizza `WaitForFirstConsumer`, `Retain` e limita il provisioning al nodo `gitops-worker`. Il test funzionale con PVC e Pod BusyBox è stato completato: il volume è stato montato, utilizzato per scrivere un file e verificato anche direttamente sul filesystem del worker.
+
+I dettagli dell'implementazione e dei test sono riportati in `docs/DIARY.md`.
 
 La migrazione dal precedente repository `gitops-lab` è stata completata il 12 dicembre 2026. I vecchi riferimenti GitOps sono stati rimossi dopo aver protetto le risorse Flux esistenti. I controller Flux e le CRD sono stati conservati.
 
-Le due Kustomization attuali utilizzano `prune: false`. Le modifiche future alla gestione delle risorse dovranno essere introdotte e verificate progressivamente.
+Le Kustomization utilizzano `prune: false` per evitare eliminazioni automatiche accidentali. Le modifiche future alla gestione delle risorse dovranno essere introdotte e verificate progressivamente.
 
-## Stack previsto
 
-- Kubernetes installato con kubeadm.
-- Calico come CNI per networking dei Pod e routing IP-in-IP.
-- Tailscale per connettività overlay tra i nodi.
-- containerd come runtime del worker.
+## Stack e stato di implementazione
+
+### Componenti già presenti
+
+- Kubernetes v1.30.14 installato tramite kubeadm.
+- Calico v3.28.0 come CNI, con networking IP-in-IP.
+- Tailscale per la connettività overlay tra i nodi.
+- containerd come runtime.
 - FluxCD per la riconciliazione GitOps.
-- Ansible per il provisioning dei nodi, mantenuto separato dai manifest Kubernetes.
-- Terraform solo dove esiste un reale vantaggio e un provider/API utilizzabile.
-- SOPS + age per i segreti cifrati nel repository; le identità age restano locali.
-- cert-manager, Gateway API e una CA interna per certificati e routing interno.
-- Vault ed External Secrets da valutare se coerenti con la struttura e la progressione del progetto.
-- Observability con Grafana e gli strumenti scelti nella fase corrispondente.
-- Applicazione blog come prima applicazione.
+- Rancher Local Path Provisioner v0.0.38 per lo storage persistente locale del worker.
+
+### Componenti pianificati o da valutare
+
+- Ansible per automatizzare il provisioning dei nodi.
+- Terraform/Terragrunt dove esiste un reale vantaggio e un provider/API utilizzabile.
+- SOPS + age per i segreti cifrati nel repository.
+- cert-manager, Gateway API e CA interna per certificati e routing.
+- Vault ed External Secrets, da valutare in base alle necessità.
+- Observability con Grafana e strumenti correlati.
+- Applicazioni utente, a partire dal blog.
 
 ## Obiettivi e decisioni
 
@@ -102,35 +115,48 @@ Le due Kustomization attuali utilizzano `prune: false`. Le modifiche future alla
 
 - `ansible/`: inventory, playbook e ruoli per il provisioning dei nodi.
 - `infra/terraform/`: infrastruttura gestibile con provider o API.
-- `kubernetes/clusters/home/flux-system/`: entry point GitOps previsto.
-- `kubernetes/namespaces/`, `network-policies/`, `core/`, `secrets/`: fondamenta del cluster.
-- `kubernetes/platform/infra/` e `kubernetes/platform/ops/`: componenti separati per responsabilità e dipendenze.
-- `kubernetes/observability/` e `kubernetes/apps/blog-app/`: osservability e prima applicazione.
-- `docs/`: dispositivi, rete e alimentazione.
+- `kubernetes/clusters/home/flux-system/`: entry point GitOps e definizione delle Kustomization Flux.
+- `kubernetes/network-policies/`: policy di rete.
+- `kubernetes/platform/infra/`: componenti infrastrutturali, incluso Local Path Provisioner.
+- `kubernetes/platform/ops/`: componenti operativi.
+- `kubernetes/tests/`: manifest per test funzionali dei componenti del cluster.
+- `kubernetes/namespaces/`, `core/`, `secrets/`: fondamenta e servizi condivisi.
+- `kubernetes/observability/`: strumenti di monitoraggio.
+- `kubernetes/apps/blog-app/`: prima applicazione prevista.
+- `docs/`: documentazione dell'hardware, rete, alimentazione e diario delle attività.
 
 I placeholder `.gitkeep` conservano le directory vuote e non sono configurazione operativa.
 
 ## Roadmap GitOps
 
-Procedere nella seguente progressione graduale:
+Le attività sono organizzate in base allo stato effettivo del progetto.
 
-1. **Namespaces** — base per isolamento organizzativo e prerequisito dei successivi componenti.
-2. **Network Policies** — restrizioni da introdurre solo dopo aver definito il traffico richiesto da namespace e workload.
-3. **Core services** — servizi condivisi necessari al cluster.
-4. **Secrets con SOPS + age** — seguire namespace e servizi già stabilizzati; mantenere le chiavi private fuori dal repository.
-5. **Platform infrastructure** — CRD e componenti infrastrutturali come cert-manager, CA interna e Gateway API.
-6. **Platform operations** — componenti operativi da introdurre dopo le infrastrutture da cui dipendono; valutare Vault ed External Secrets solo se necessari e coerenti.
-7. **Observability** — Grafana e strumenti correlati dopo l'esistenza dei servizi da monitorare.
-8. **Applications** — applicazioni utente, a partire dal blog.
+### Completato
 
-Dipendenze da verificare esplicitamente:
+1. **Bootstrap GitOps** — Flux collegato al repository `Fabdev10/homelab`.
+2. **Bootstrap Network Policies** — Kustomization dedicata e gestione GitOps iniziale delle NetworkPolicy. Le policy per i futuri workload saranno definite progressivamente.
+3. **Platform infrastructure – Local Path Provisioner** — provisioning dinamico di volumi locali sul worker.
+4. **Test storage** — test funzionale completato e verificato. I manifest di test e le relative risorse Kubernetes sono attualmente mantenuti nel repository e riconciliati da Flux tramite `storage-test`.
 
-- Gateway API dipende dall'infrastruttura rete; cert-manager dipende dalle relative API e dalla validazione dei domini.
-- Secrets deve precedere i componenti che consumano segreti, eccetto i segreti bootstrap gestiti separatamente.
-- CRD e configurazioni delle relative risorse devono essere introdotte in fasi distinte.
-- Observability dipende dai workload e dai canali di metriche/log effettivamente disponibili.
-- Il blog è dipendente da networking, routing, certificati e configurazione dei segreti applicativi.
+### Prossime fasi
 
-Migrazione GitOps completata il 12 dicembre 2026: il cluster utilizza ora `Fabdev10/homelab` come sorgente GitOps. I dettagli delle operazioni e delle verifiche sono registrati in `docs/DIARY.md`.
+1. **Namespaces** — organizzazione e isolamento dei workload.
+2. **Core services** — servizi condivisi necessari al cluster.
+3. **Secrets con SOPS + age** — gestione dei segreti cifrati, mantenendo le chiavi private fuori dal repository.
+4. **Platform infrastructure** — valutazione e introduzione di cert-manager, CA interna e Gateway API.
+5. **Platform operations** — valutazione di Vault ed External Secrets in base alle dipendenze reali.
+6. **Observability** — Grafana e strumenti correlati, dimensionati sulle risorse disponibili.
+7. **Applications** — prima applicazione utente, a partire dal blog.
+8. **Automazione dei nodi** — consolidamento Terraform/Terragrunt e Ansible.
 
-Ogni fase richiede output verificabili. Questo repository non autorizza installazioni software, cambiamenti di sistema o applicazione di manifest.
+### Dipendenze e criteri
+
+- Gateway API richiede un'implementazione compatibile e un'infrastruttura di rete verificata.
+- cert-manager deve essere introdotto dopo aver definito le relative API e la strategia di certificazione.
+- I segreti devono essere disponibili prima dei workload che li consumano, salvo quelli necessari al bootstrap.
+- CRD e risorse che le utilizzano devono essere introdotte in fasi distinte.
+- Observability dipende dai workload e dai canali di metriche e log effettivamente disponibili.
+- Il blog dipende da networking, routing, certificati e configurazione dei segreti applicativi.
+- Lo storage locale non offre replica né backup: prima di ospitare dati importanti occorre definire una strategia di backup e recovery.
+
+Ogni fase richiede output verificabili. Le modifiche all'infrastruttura devono essere introdotte tramite Git e riconciliate da Flux, mantenendo separate le attività di provisioning dei nodi.
