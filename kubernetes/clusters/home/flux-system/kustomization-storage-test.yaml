@@ -5,8 +5,8 @@ metadata:
   namespace: flux-system
 spec:
   interval: 10m
-  prune: false
+  prune: true
   sourceRef:
     kind: GitRepository
     name: homelab
-  path: ./kubernetes/tests/storage/local-path
+  path: ./kubernetes/tests/storage/local-path/cleanup
