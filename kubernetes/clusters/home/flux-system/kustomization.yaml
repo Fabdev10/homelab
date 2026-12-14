@@ -6,3 +6,4 @@ resources:
   - kustomization-network-policies.yaml
   - kustomization-platform-infra.yaml
   - kustomization-storage-test.yaml
+  - kustomization-namespaces.yaml
