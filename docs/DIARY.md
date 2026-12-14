@@ -486,6 +486,28 @@ Le modifiche sono state registrate nei seguenti commit:
 
 Entrambi sono stati pubblicati sul branch `main` del repository `Fabdev10/homelab`.
 
+### 11.7 Cleanup del test e verifica della reclaim policy
+
+Dopo aver verificato il funzionamento del Local Path Provisioner, è stata eseguita la rimozione controllata delle risorse temporanee tramite Flux.
+
+Procedura:
+- Sospensione temporanea della Kustomization `storage-test`.
+- Modifica della Kustomization: `prune: true` e percorso spostato su una directory contenente una Kustomization vuota.
+- Pubblicazione delle modifiche su Git.
+- Riattivazione e riconciliazione di `storage-test`.
+
+Risultato:
+- Pod `local-path-test` eliminato.
+- PVC `local-path-test-pvc` eliminato.
+- PV `pvc-0ed8a816-2eba-489a-8597-df2d3f20405c` passato a `Released`.
+- Directory e file sul worker conservati.
+- Contenuto di `test.txt` verificato direttamente sul filesystem del worker.
+- Tutte le Kustomization Flux risultano `Ready`.
+
+La verifica conferma il comportamento atteso della reclaim policy `Retain`: l'eliminazione del PVC non comporta la cancellazione automatica dei dati locali.
+
+Il PV e la directory sul worker sono stati deliberatamente conservati. La loro eventuale rimozione sarà una successiva operazione amministrativa.
+
 ## Nota sulla cronologia
 
 Questo diario riporta le attività ricostruibili dalle sessioni di lavoro e dagli output del cluster.
