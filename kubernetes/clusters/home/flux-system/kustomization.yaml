@@ -8,3 +8,4 @@ resources:
   - kustomization-storage-test.yaml
   - kustomization-namespaces.yaml
   - kustomization-vault-tls.yaml
+  - kustomization-external-secrets.yaml

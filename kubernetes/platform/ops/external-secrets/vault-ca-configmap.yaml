@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-ca
+  namespace: external-secrets
+  labels:
+    app.kubernetes.io/part-of: homelab
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIBZjCCAQygAwIBAgIQDiKW75uTBCTHwIjq87SzSTAKBggqhkjOPQQDAjATMREw
+    DwYDVQQDEwh2YXVsdC1jYTAeFw0yNjEyMTUxNTExMzhaFw0zNjEyMTIxNTExMzha
+    MBMxETAPBgNVBAMTCHZhdWx0LWNhMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+    f0I0ftR+w2hnn9olf1EQ/lPYGKTv4SXvgVn95uKYTuS0X/+kVV0ifjVG++aX47cv
+    Gido620TlqZ/YumXqmO7f6NCMEAwDgYDVR0PAQH/BAQDAgKkMA8GA1UdEwEB/wQF
+    MAMBAf8wHQYDVR0OBBYEFDX/Z9GSMpiQXFV58VQXBsQNqXUSMAoGCCqGSM49BAMC
+    A0gAMEUCICAma+6iuSDAWNuuQvWtzyYvR1raAK5ZVRcPmWJ7+3OSAiEA0WA/6Ch8
+    aVUFIFCUL4zelOM5Y7btne+KF7bn5rlIRVE=
+    -----END CERTIFICATE-----
