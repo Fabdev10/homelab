@@ -5,6 +5,7 @@ metadata:
   namespace: flux-system
 spec:
   dependsOn:
+    - name: namespaces
     - name: vault-tls
   interval: 10m
   prune: false
