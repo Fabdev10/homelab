@@ -17,8 +17,8 @@ override.tf.json
 *.retry
 .vault-pass
 vault-password*
-**/*vault.yml
-**/*vault.yaml
+**/ansible/**/vault.yml
+**/ansible/**/vault.yaml
 
 # Kubernetes clients and local cluster state.
 .kube/

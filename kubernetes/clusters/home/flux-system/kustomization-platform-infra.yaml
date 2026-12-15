@@ -4,6 +4,8 @@ metadata:
   name: platform-infra
   namespace: flux-system
 spec:
+  dependsOn:
+    - name: vault-tls
   interval: 10m
   prune: false
   sourceRef:

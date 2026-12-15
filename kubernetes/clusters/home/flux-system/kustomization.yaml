@@ -7,3 +7,4 @@ resources:
   - kustomization-platform-infra.yaml
   - kustomization-storage-test.yaml
   - kustomization-namespaces.yaml
+  - kustomization-vault-tls.yaml
