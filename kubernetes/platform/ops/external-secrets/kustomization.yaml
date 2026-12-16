@@ -3,3 +3,4 @@ kind: Kustomization
 resources:
   - vault-ca-configmap.yaml
   - secretstore.yaml
+  - externalsecret-test.yaml
