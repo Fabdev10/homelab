@@ -508,6 +508,181 @@ La verifica conferma il comportamento atteso della reclaim policy `Retain`: l'el
 
 Il PV e la directory sul worker sono stati deliberatamente conservati. La loro eventuale rimozione sarà una successiva operazione amministrativa.
 
+## 12. HashiCorp Vault ed External Secrets Operator — 14-16 dicembre 2026
+
+### 12.1 Obiettivo
+
+Introduzione di HashiCorp Vault come sistema centralizzato per la gestione dei segreti del cluster Kubernetes e di External Secrets Operator (ESO) per sincronizzare i valori da Vault verso Kubernetes Secret.
+
+L'intera configurazione è gestita tramite Git e Flux CD, evitando l'inserimento di credenziali nei manifest versionati.
+
+### 12.2 Installazione e storage di Vault
+
+Vault è stato installato tramite HelmRelease gestita da Flux.
+
+Configurazione realizzata:
+- Chart Helm Vault `0.32.0`.
+- Versione applicativa Vault `1.21.2`.
+- Deployment standalone con una replica.
+- Backend di persistenza `file`.
+- PVC da 5 GiB tramite StorageClass `local-path`.
+- Pod `vault-0` schedulato su `gitops-worker`.
+
+Lo storage è locale al worker e non replicato.
+
+### 12.3 Configurazione TLS
+
+È stata configurata una PKI interna tramite cert-manager:
+
+- Issuer self-signed `vault-selfsigned`.
+- CA `vault-ca`, con relativo Secret.
+- CA Issuer `vault-ca`.
+- Certificato server `vault-server`, con Secret `vault-server-tls`.
+
+Il certificato server include i SAN necessari alla comunicazione interna Kubernetes:
+- `vault`
+- `vault.vault`
+- `vault.vault.svc`
+- `vault.vault.svc.cluster.local`
+
+La Kustomization Flux `vault-tls` gestisce le risorse e verifica la disponibilità del certificato server.
+
+### 12.4 Inizializzazione e sicurezza
+
+Vault è stato inizializzato con:
+- Seal Type: Shamir.
+- Cinque chiavi di unseal.
+- Soglia di tre chiavi.
+
+Le chiavi di unseal e il token amministrativo sono stati conservati in Bitwarden, senza inserirli nel repository Git.
+
+Vault utilizza attualmente il seal Shamir: dopo un riavvio è necessario effettuare manualmente l'unseal utilizzando il numero di chiavi richiesto.
+
+### 12.5 KV v2, policy e Kubernetes Auth
+
+È stato abilitato il secrets engine KV v2 sul percorso `secret/`.
+
+È stata creata la policy `homelab-readonly`, con permessi:
+- `read` su `secret/data/homelab/*`.
+- `read` e `list` su `secret/metadata/homelab/*`.
+
+È stata abilitata l'autenticazione Kubernetes sul mount `kubernetes/`.
+
+È stato configurato il ruolo `external-secrets-role` con:
+- ServiceAccount autorizzato: `external-secrets`.
+- Namespace autorizzato: `external-secrets`.
+- Policy: `homelab-readonly`.
+- Audience: `vault`.
+- TTL: 1 ora.
+
+La configurazione è stata verificata tramite la lettura del ruolo e il test delle capability sulla risorsa di prova.
+
+### 12.6 Installazione di External Secrets Operator
+
+ESO è stato installato tramite HelmRelease gestita da Flux.
+
+Configurazione:
+- Helm chart `external-secrets` versione `2.15.0`.
+- CRD installate tramite Helm.
+- Controller, cert-controller e webhook verificati in stato `Running` e `Ready`.
+
+### 12.7 Trust della CA e SecretStore
+
+Per consentire a ESO di verificare il certificato TLS di Vault, è stata creata una ConfigMap `vault-ca` nel namespace `external-secrets`, contenente esclusivamente il certificato pubblico `ca.crt`.
+
+La configurazione è gestita tramite la Kustomization Flux `external-secrets`.
+
+È stato creato il SecretStore `vault-backend`, con:
+- Endpoint `https://vault.vault.svc:8200`.
+- KV v2 sul percorso `secret`.
+- CA fornita dalla ConfigMap `vault-ca`.
+- Autenticazione Kubernetes tramite il ServiceAccount `external-secrets`.
+
+### 12.8 Problema di autenticazione JWT e soluzione
+
+Durante la prima riconciliazione, il SecretStore risultava `InvalidProviderConfig`.
+
+La prima causa individuata era Vault sigillato (`Vault is sealed`, HTTP 503). Vault è stato sbloccato utilizzando tre chiavi Shamir distinte.
+
+Dopo l'unseal è emerso un secondo errore:
+
+`invalid audience (aud) claim: audience claim does not match any expected audience` (HTTP 403).
+
+La diagnosi ha individuato una mancata corrispondenza tra l'audience del token Kubernetes richiesto da ESO e quella configurata nel ruolo Vault.
+
+È stato verificato lo schema CRD tramite `kubectl explain` e aggiunto al manifest `secretstore.yaml` il campo:
+
+```yaml
+serviceAccountRef:
+  name: external-secrets
+  audiences:
+    - vault
+```
+
+La modifica è stata pubblicata tramite Git e applicata da Flux.
+
+Verifica finale:
+
+- SecretStore `vault-backend`: `Valid`.
+- READY: `True`.
+- CAPABILITIES: `ReadWrite`.
+
+### 12.9 Test effettivo con ExternalSecret
+
+Per verificare il flusso completo è stato utilizzato un segreto di prova già presente in Vault:
+
+`secret/homelab/test`
+
+Il segreto contiene le proprietà `username` e `password`.
+
+È stata creata la risorsa `ExternalSecret`:
+- Nome: `vault-test`.
+- Namespace: `external-secrets`.
+- SecretStore: `vault-backend`.
+- Refresh interval: 1 ora.
+- Kubernetes Secret di destinazione: `vault-test-secret`.
+
+La risorsa è stata aggiunta alla Kustomization e distribuita tramite Flux.
+
+Risultato verificato:
+
+- ExternalSecret `vault-test`: `SecretSynced`.
+- READY: `True`.
+- Kubernetes Secret `vault-test-secret` creato correttamente.
+- Chiave `username` presente (4 byte).
+- Chiave `password` presente (8 byte).
+
+Il test conferma il funzionamento dell'intero flusso Vault → ESO → Kubernetes Secret, senza esporre i valori delle credenziali nei manifest Git.
+
+### 12.10 Commit
+
+Modifiche pubblicate sul branch `main` del repository `Fabdev10/homelab`:
+
+- `4f743ea` — `feat: configure Vault CA trust for External Secrets`
+- `423fba1` — `feat: configure Vault SecretStore for ESO`
+- `f60f3e9` — `fix: set Vault audience for ESO authentication`
+- `3ec0b54` — `feat: add Vault ExternalSecret test`
+
+### 12.11 Stato e attività successive
+
+Stato verificato al 16 dicembre 2026:
+
+- Vault installato e operativo.
+- TLS interno funzionante.
+- KV v2 configurato.
+- Kubernetes Auth funzionante.
+- ESO installato e operativo.
+- SecretStore valido.
+- ExternalSecret sincronizzato correttamente.
+- Flusso completo di recupero e sincronizzazione dei segreti verificato.
+
+Attività successive:
+- Valutare una soluzione di auto-unseal per evitare l'intervento manuale dopo i riavvii.
+- Valutare la gestione di ulteriori segreti applicativi tramite ExternalSecret.
+- Definire backup e ripristino dei dati persistenti di Vault.
+- Rimuovere il segreto di prova e le risorse temporanee quando non saranno più necessarie.
+
+
 ## Nota sulla cronologia
 
 Questo diario riporta le attività ricostruibili dalle sessioni di lavoro e dagli output del cluster.
