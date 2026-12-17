@@ -682,6 +682,94 @@ Attività successive:
 - Definire backup e ripristino dei dati persistenti di Vault.
 - Rimuovere il segreto di prova e le risorse temporanee quando non saranno più necessarie.
 
+### 12.12 Kubelet Serving TLS Bootstrap
+
+È stata configurata l'emissione automatica dei certificati TLS per i kubelet di entrambi i nodi Kubernetes.
+
+Configurazione applicata in `/var/lib/kubelet/config.yaml` su `k8s-master` e `gitops-worker`:
+
+```yaml
+rotateCertificates: true
+serverTLSBootstrap: true
+```
+
+Dopo il riavvio del servizio kubelet, sono state generate le CSR di tipo `kubelet-serving`.
+
+Le richieste sono state verificate prima dell'approvazione:
+- Subject coerente con il nodo richiedente.
+- SAN DNS e IP corrispondenti agli indirizzi dei nodi.
+- Firma della CSR verificata.
+- Algoritmo ECDSA P-256.
+
+Le CSR sono state approvate manualmente tramite Kubernetes. Il default approver non approva automaticamente questo tipo di richiesta.
+
+Verifica dei certificati:
+- Certificati firmati dalla CA Kubernetes.
+- Certificati validi per entrambi i nodi.
+- Certificati installati nei rispettivi percorsi `kubelet-server-current.pem`.
+
+È stata eseguita una verifica TLS dal nodo master verso entrambi i kubelet sulla porta `10250`, utilizzando la CA Kubernetes e la verifica degli indirizzi IP.
+
+Risultato per entrambi i nodi:
+- Connessione TLS stabilita.
+- Protocollo TLS 1.3.
+- `Verification: OK`.
+
+Questa configurazione permette ai componenti che interrogano le API dei kubelet di verificare correttamente i certificati, senza ricorrere a opzioni che disabilitano la verifica TLS.
+
+### 12.13 Troubleshooting AppArmor e terminazione dei container
+
+Durante le verifiche del cluster sono stati individuati alcuni Pod che rimanevano nello stato `Terminating` per un periodo prolungato.
+
+Le verifiche hanno evidenziato:
+- Pod con `deletionTimestamp` impostato e senza finalizer.
+- Sandbox dei container ancora presenti sul nodo worker.
+- Containerd attivo.
+- Errori del kubelet durante la terminazione dei container.
+
+Errore ricorrente:
+
+```text
+runc did not terminate successfully:
+unable to signal init: permission denied
+```
+
+L'analisi dei log del kernel sul nodo `gitops-worker` ha individuato dinieghi AppArmor relativi all'operazione `signal`, con profilo `cri-containerd.apparmor.d` e peer `runc`.
+
+È stato quindi individuato il profilo AppArmor coinvolto:
+
+`/etc/apparmor.d/cri-containerd.apparmor.d`
+
+Prima della modifica è stato creato un backup:
+
+`/etc/apparmor.d/cri-containerd.apparmor.d.backup-20261217`
+
+È stata aggiunta la seguente regola al profilo:
+
+```text
+signal (receive) set=kill peer=runc,
+```
+
+La sintassi è stata verificata con `apparmor_parser` e il profilo è stato ricaricato.
+
+Verifiche successive:
+
+- `kubectl get nodes`: entrambi i nodi `Ready`.
+- `kubectl get pods -A`: tutti i workload risultavano `Running` e `Ready`.
+- `kubectl get pods -A | grep Terminating`: nessun risultato.
+- Controllo dei log del kernel sul worker: nessun nuovo diniego AppArmor relativo ai segnali di `runc` nell'ultimo intervallo di controllo.
+
+La situazione del cluster risulta quindi stabile al termine delle verifiche.
+
+Non è stata dimostrata in modo definitivo la relazione causale tra la modifica del profilo e la scomparsa di tutti i problemi di terminazione. La modifica resta documentata come correzione mirata adottata durante il troubleshooting.
+
+### 12.14 Attività successive
+
+- Progettare l'installazione di Metrics Server tramite Flux GitOps.
+- Configurare Metrics Server affinché utilizzi gli indirizzi `InternalIP` dei nodi.
+- Verificare i certificati TLS dei kubelet tramite la CA Kubernetes, senza disabilitare la verifica TLS.
+- Proseguire la progettazione dell'Auto Unseal di Vault tramite Transit, mantenendo il requisito di non introdurre costi AWS.
+- Definire una strategia di backup e ripristino dei dati persistenti di Vault.
 
 ## Nota sulla cronologia
 
