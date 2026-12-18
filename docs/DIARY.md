@@ -763,13 +763,76 @@ La situazione del cluster risulta quindi stabile al termine delle verifiche.
 
 Non è stata dimostrata in modo definitivo la relazione causale tra la modifica del profilo e la scomparsa di tutti i problemi di terminazione. La modifica resta documentata come correzione mirata adottata durante il troubleshooting.
 
-### 12.14 Attività successive
+### 12.14 Metrics Server tramite Flux GitOps
 
-- Progettare l'installazione di Metrics Server tramite Flux GitOps.
-- Configurare Metrics Server affinché utilizzi gli indirizzi `InternalIP` dei nodi.
-- Verificare i certificati TLS dei kubelet tramite la CA Kubernetes, senza disabilitare la verifica TLS.
+È stato introdotto Metrics Server per raccogliere le metriche di utilizzo di CPU e memoria dei nodi Kubernetes.
+
+L'installazione è gestita tramite Flux GitOps e Helm, utilizzando il repository ufficiale:
+
+`https://kubernetes-sigs.github.io/metrics-server/`
+
+Versioni utilizzate:
+- Metrics Server: `v0.7.2`.
+- Helm chart: `3.12.2`.
+
+La configurazione è stata organizzata nei seguenti percorsi:
+
+- `kubernetes/namespaces/metrics-server.yaml`: namespace dedicato.
+- `kubernetes/platform/infra/metrics-server/helmrepository.yaml`: repository Helm.
+- `kubernetes/platform/infra/metrics-server/helmrelease.yaml`: configurazione HelmRelease.
+- `kubernetes/platform/infra/metrics-server/kustomization.yaml`: composizione delle risorse.
+- `kubernetes/platform/infra/metrics-server/ca.crt`: certificato pubblico della CA Kubernetes.
+
+La configurazione di Metrics Server utilizza:
+- `--kubelet-preferred-address-types=InternalIP` per raggiungere i kubelet attraverso gli indirizzi overlay dei nodi.
+- `--kubelet-certificate-authority=/etc/metrics-server/ca.crt` per verificare i certificati TLS dei kubelet.
+- ConfigMap `metrics-server-ca`, montata in sola lettura nel percorso `/etc/metrics-server`.
+- Intervallo di raccolta metriche configurato a 15 secondi.
+
+Non è stata utilizzata l'opzione `--kubelet-insecure-tls`: la verifica dei certificati dei kubelet rimane attiva.
+
+La configurazione `apiService.insecureSkipTLSVerify: true` riguarda esclusivamente la verifica TLS nella comunicazione API Server → Metrics Server (API Aggregation), ed è distinta dalla verifica TLS Metrics Server → kubelet.
+
+Durante l'installazione è stato inizialmente rilevato lo stato `MissingEndpoints` dell'APIService, dovuto al fatto che il Pod non era ancora pronto. Dopo l'avvio e il superamento dei controlli di readiness, l'APIService è diventato disponibile.
+
+Verifiche completate:
+- Pod `metrics-server` in stato `Running` e `Ready`.
+- APIService `v1beta1.metrics.k8s.io` con `Available=True`.
+- Raccolta delle metriche da entrambi i nodi.
+- Comando `kubectl top nodes` funzionante.
+
+Risultato osservato il 18 dicembre 2026:
+
+| Nodo | CPU | Memoria |
+|---|---:|---:|
+| `gitops-worker` | 587m (14%) | 1979Mi (25%) |
+| `k8s-master` | 942m (23%) | 4230Mi (73%) |
+
+Il consumo di memoria del nodo master viene mantenuto sotto osservazione, considerando le risorse hardware disponibili.
+
+Le modifiche sono state pubblicate sul branch `main` nei seguenti commit:
+- `83e816c feat: add Metrics Server via Flux`
+- `34a8ff9 fix: set metrics server namespace correctly`
+
+La riconciliazione GitOps è stata verificata sulla revisione `main@sha1:34a8ff9a`.
+
+Tutte le sette Kustomization Flux risultano `Ready=True`:
+- `homelab`
+- `namespaces`
+- `network-policies`
+- `platform-infra`
+- `storage-test`
+- `vault-tls`
+- `external-secrets`
+
+L'installazione di Metrics Server e la verifica funzionale sono completate.
+
+### 12.15 Attività successive
+
 - Proseguire la progettazione dell'Auto Unseal di Vault tramite Transit, mantenendo il requisito di non introdurre costi AWS.
 - Definire una strategia di backup e ripristino dei dati persistenti di Vault.
+- Valutare i successivi componenti di observability, dimensionandoli sulle risorse disponibili.
+- Valutare test di autoscaling tramite Horizontal Pod Autoscaler (HPA), utilizzando le metriche fornite da Metrics Server.
 
 ## Nota sulla cronologia
 
