@@ -830,9 +830,127 @@ L'installazione di Metrics Server e la verifica funzionale sono completate.
 ### 12.15 Attività successive
 
 - Proseguire la progettazione dell'Auto Unseal di Vault tramite Transit, mantenendo il requisito di non introdurre costi AWS.
-- Definire una strategia di backup e ripristino dei dati persistenti di Vault.
+- Eseguire un test di restore reale del backup Vault in un ambiente isolato.
+- Definire una seconda copia cifrata off-site e valutare l'automazione periodica del backup con retention.
 - Valutare i successivi componenti di observability, dimensionandoli sulle risorse disponibili.
 - Valutare test di autoscaling tramite Horizontal Pod Autoscaler (HPA), utilizzando le metriche fornite da Metrics Server.
+
+### 12.16 Backup a freddo di Vault e verifica del recovery
+
+Il 19 dicembre 2026 è stata realizzata la prima procedura manuale di backup a freddo dello storage persistente di HashiCorp Vault.
+
+L'obiettivo è conservare una copia dei dati di Vault su un computer fisico separato da quello che ospita la VM `gitops-worker`.
+
+#### Architettura dello storage
+
+Vault utilizza il backend `file`, con storage persistente fornito da un PVC Kubernetes:
+
+- Namespace: `vault`.
+- StatefulSet: `vault`.
+- Pod: `vault-0`.
+- PVC: `data-vault-0`.
+- StorageClass: `local-path`.
+- Reclaim policy: `Retain`.
+- Nodo di storage: `gitops-worker`.
+- Percorso fisico:
+
+`/opt/local-path-provisioner/pvc-54f74ce4-17f3-438a-9373-1ac65f09d93c_vault_data-vault-0`
+
+Il volume contiene l'intero storage interno di Vault. Il backup è stato eseguito sull'intera directory, senza selezionare singole sottodirectory.
+
+#### Preparazione e arresto controllato
+
+Prima della copia sono state sospese temporaneamente le risorse Flux:
+
+- Kustomization `platform-infra`.
+- HelmRelease `vault`.
+
+Successivamente lo StatefulSet è stato portato a zero repliche:
+
+`kubectl scale statefulset vault -n vault --replicas=0`
+
+È stata verificata la completa terminazione del Pod `vault-0` prima di procedere alla copia.
+
+#### Creazione dell'archivio
+
+Sul nodo `gitops-worker` è stato creato un archivio compresso con GNU tar:
+
+`/tmp/vault-file-backup-20261219.tar.gz`
+
+Sono state utilizzate le opzioni:
+
+- `--numeric-owner`: preservazione degli UID/GID numerici.
+- `--xattrs`: preservazione degli attributi estesi.
+- `--acls`: preservazione delle ACL.
+- `-p`: preservazione dei permessi.
+
+L'archivio risultante aveva una dimensione di circa 23 KB.
+
+La leggibilità dell'archivio è stata verificata con `tar -tzf`, senza visualizzare il contenuto dei file di Vault.
+
+Il file temporaneo sul worker è stato protetto con permessi `600`.
+
+#### Trasferimento e verifica dell'integrità
+
+L'archivio è stato trasferito tramite SCP dal worker al nodo fisico `k8s-master`.
+
+Destinazione:
+
+`/home/fabio/vault-backups/vault-file-backup-20261219.tar.gz`
+
+La directory di destinazione è protetta con permessi `700`; l'archivio con permessi `600`.
+
+È stato calcolato il checksum SHA-256 sia sul worker sia sul master.
+
+Checksum verificato:
+
+`58fc3aac61e96239cf79ccbcf6219bb25d2689502e2dfd0f306f6997264914b2`
+
+I valori ottenuti sui due nodi coincidono, confermando l'integrità del trasferimento.
+
+#### Riavvio e verifica operativa
+
+Dopo il trasferimento sono state riprese le risorse Flux:
+
+- `flux resume helmrelease vault -n vault`
+- `flux resume kustomization platform-infra -n flux-system`
+
+La riconciliazione della HelmRelease è stata forzata per ripristinare il numero di repliche dichiarato:
+
+`flux reconcile helmrelease vault -n vault --force`
+
+Lo StatefulSet è tornato a una replica e il Pod `vault-0` è stato ricreato.
+
+Come previsto dalla configurazione Shamir, Vault è ripartito in stato `Sealed=true`. È stato effettuato l'unseal manuale utilizzando tre delle cinque chiavi originali, senza modificarne la configurazione.
+
+Verifiche completate:
+
+- Vault `Initialized=true`.
+- Vault `Sealed=false`.
+- Pod `vault-0` in stato `Running`, `Ready 1/1`.
+- SecretStore `vault-backend` in stato `Valid`, `Ready=True`.
+- ExternalSecret `vault-test` in stato `SecretSynced`, `Ready=True`.
+- Secret Kubernetes `vault-test-secret` ancora presente.
+
+Durante la fase in cui Vault era sealed, External Secrets Operator aveva registrato errori di autenticazione con risposta HTTP 503. Dopo l'unseal, il SecretStore è tornato valido e una nuova sincronizzazione forzata dell'ExternalSecret è terminata correttamente.
+
+#### Risultato e limiti
+
+Il primo backup a freddo è stato creato, trasferito e verificato tramite checksum. È stata inoltre verificata la ripartenza di Vault e la nuova lettura dei dati tramite External Secrets Operator.
+
+È importante distinguere questa verifica da un vero test di restore: il servizio è stato riavviato utilizzando il volume originale, non ricostruendo lo storage a partire dall'archivio.
+
+Il backup sul master costituisce una prima copia separata dal computer che ospita la VM worker, ma non rappresenta ancora una strategia off-site completa.
+
+#### Attività future
+
+- Eseguire un test di restore reale in un ambiente isolato.
+- Definire una seconda copia cifrata off-site.
+- Progettare un sistema periodico di backup con retention e verifiche automatiche.
+- Valutare in futuro l'Auto Unseal, attualmente volutamente rinviato.
+
+Il backup rimane fuori dal repository Git e non deve essere committato insieme alla configurazione Kubernetes.
+
 
 ## Nota sulla cronologia
 
