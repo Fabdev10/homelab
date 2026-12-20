@@ -828,9 +828,7 @@ Tutte le sette Kustomization Flux risultano `Ready=True`:
 L'installazione di Metrics Server e la verifica funzionale sono completate.
 
 ### 12.15 Attività successive
-
-- Proseguire la progettazione dell'Auto Unseal di Vault tramite Transit, mantenendo il requisito di non introdurre costi AWS.
-- Eseguire un test di restore reale del backup Vault in un ambiente isolato.
+- Mantenere l'Auto Unseal di Vault in pausa; rivalutare la soluzione Transit in futuro, senza introdurre costi AWS.
 - Definire una seconda copia cifrata off-site e valutare l'automazione periodica del backup con retention.
 - Valutare i successivi componenti di observability, dimensionandoli sulle risorse disponibili.
 - Valutare test di autoscaling tramite Horizontal Pod Autoscaler (HPA), utilizzando le metriche fornite da Metrics Server.
@@ -944,12 +942,119 @@ Il backup sul master costituisce una prima copia separata dal computer che ospit
 
 #### Attività future
 
-- Eseguire un test di restore reale in un ambiente isolato.
 - Definire una seconda copia cifrata off-site.
 - Progettare un sistema periodico di backup con retention e verifiche automatiche.
 - Valutare in futuro l'Auto Unseal, attualmente volutamente rinviato.
 
 Il backup rimane fuori dal repository Git e non deve essere committato insieme alla configurazione Kubernetes.
+
+
+### 12.17 Restore test di Vault da backup cold
+
+Il 20 dicembre 2026 è stato completato un test di restore reale di HashiCorp Vault utilizzando l'archivio cold backup creato il 19 dicembre.
+
+L'obiettivo era verificare che il backup fosse effettivamente utilizzabile per ricostruire Vault su uno storage indipendente, senza intervenire sull'istanza originale.
+
+#### Preparazione dell'ambiente isolato
+
+È stato creato un ambiente temporaneo nel namespace Kubernetes:
+
+`vault-restore-test`
+
+È stato predisposto un PVC indipendente:
+
+- PVC: `vault-restore-data`.
+- StorageClass: `local-path`.
+- Capacità: 5 GiB.
+- Nodo di storage: `gitops-worker`.
+
+Un Pod helper Debian è stato utilizzato per trasferire ed estrarre l'archivio sul PVC isolato.
+
+#### Trasferimento e ripristino dei dati
+
+L'archivio originale:
+
+`/home/fabio/vault-backups/vault-file-backup-20261219.tar.gz`
+
+è stato copiato nel Pod helper.
+
+Il checksum SHA-256 è stato verificato nuovamente e confrontato con quello del backup originale:
+
+`58fc3aac61e96239cf79ccbcf6219bb25d2689502e2dfd0f306f6997264914b2`
+
+I valori coincidevano.
+
+L'archivio è stato estratto sul PVC indipendente utilizzando GNU tar con preservazione di ownership numerica, ACL, attributi estesi e permessi.
+
+Sono state verificate le directory principali dello storage:
+
+- `auth`
+- `core`
+- `logical`
+- `sys`
+
+Il Pod helper è stato eliminato prima dell'avvio della nuova istanza Vault, evitando l'accesso concorrente allo storage.
+
+#### Avvio della copia ripristinata
+
+È stato predisposto un Pod temporaneo `vault-restore`, utilizzando l'immagine `hashicorp/vault:1.21.2`.
+
+La configurazione utilizza:
+
+- Backend `file`.
+- Percorso `/vault/data`, montato sul PVC ripristinato.
+- Listener TCP limitato a `127.0.0.1:8200`.
+- TLS disabilitato esclusivamente nell'ambiente isolato di test.
+
+Non sono stati creati Service Kubernetes né collegamenti con External Secrets Operator. L'istanza originale non è stata modificata.
+
+#### Verifiche del recovery
+
+All'avvio, Vault ha restituito:
+
+- `Initialized=true`
+- `Sealed=true`
+
+Questo ha confermato il riconoscimento dello stato inizializzato presente nel backup.
+
+È stato quindi eseguito l'unseal utilizzando tre delle cinque chiavi Shamir originali, senza condividerle o modificarle.
+
+La verifica successiva ha restituito:
+
+- `Initialized=true`
+- `Sealed=false`
+
+Infine, è stato effettuato il login con il root token originale e una lettura di prova del percorso KV:
+
+`secret/homelab/test`
+
+Il comando ha restituito:
+
+`KV read OK`
+
+Il contenuto del secret non è stato visualizzato.
+
+#### Risultato
+
+Il test ha dimostrato che il backup cold del 19 dicembre è effettivamente ripristinabile.
+
+Sono stati verificati:
+
+- Integrità dell'archivio tramite SHA-256.
+- Estrazione su storage indipendente.
+- Riconoscimento dello stato inizializzato di Vault.
+- Validità delle chiavi Shamir originali.
+- Recupero dell'accesso tramite root token originale.
+- Lettura dei dati KV ripristinati.
+
+Il test è stato eseguito in isolamento e non ha coinvolto l'istanza Vault originale né External Secrets Operator.
+
+#### Attività successive
+
+- Definire una seconda copia cifrata off-site.
+- Progettare backup periodici con retention e verifiche automatiche.
+- Valutare l'eventuale pulizia dell'ambiente temporaneo di restore, mantenendo il backup originale.
+- Mantenere l'Auto Unseal in pausa fino a una futura decisione architetturale.
 
 
 ## Nota sulla cronologia
