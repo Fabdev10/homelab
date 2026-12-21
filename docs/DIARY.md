@@ -1051,11 +1051,166 @@ Il test è stato eseguito in isolamento e non ha coinvolto l'istanza Vault origi
 
 #### Attività successive
 
-- Definire una seconda copia cifrata off-site.
-- Progettare backup periodici con retention e verifiche automatiche.
 - Valutare l'eventuale pulizia dell'ambiente temporaneo di restore, mantenendo il backup originale.
 - Mantenere l'Auto Unseal in pausa fino a una futura decisione architetturale.
+- Valutare in futuro una strategia di backup periodico e retention.
 
+La seconda copia off-site non viene prevista al momento: il backup cold verificato rimane conservato localmente sul nodo master, fuori dal repository Git.
+
+## 13. Gestione dei segreti con SOPS e age — 21 dicembre 2026
+
+### 13.1 Installazione e configurazione
+
+È stata introdotta la cifratura dei manifest Kubernetes tramite SOPS e age.
+
+Componenti installati sul nodo `k8s-master`:
+
+- age `1.0.0`.
+- SOPS `3.13.3`.
+
+La chiave privata age è conservata localmente sul master con permessi restrittivi e una copia di recupero è stata custodita in Bitwarden.
+
+La chiave privata non viene inserita nel repository Git.
+
+### 13.2 Integrazione con Flux
+
+È stato creato il Secret Kubernetes `sops-age` nel namespace `flux-system`, contenente la chiave necessaria alla decifratura.
+
+È stata aggiunta la configurazione `.sops.yaml`, che definisce le regole di cifratura per i manifest nel percorso:
+
+`kubernetes/platform/ops/secrets/`
+
+È stata introdotta la Kustomization Flux `platform-secrets`, con:
+
+- Percorso `./kubernetes/platform/ops/secrets`.
+- Dipendenza dalla Kustomization `namespaces`.
+- `prune: false`.
+- Decrittazione SOPS tramite il Secret `sops-age`.
+
+### 13.3 Test funzionale
+
+È stato creato un manifest di test cifrato con SOPS.
+
+Sono state verificate:
+
+- Cifratura locale del manifest.
+- Decifratura locale.
+- Applicazione tramite Flux.
+- Creazione del Secret Kubernetes risultante.
+
+Il test ha confermato il funzionamento della catena Git → Flux → SOPS → Kubernetes Secret.
+
+Successivamente il manifest di test è stato rimosso dal repository. Poiché la Kustomization utilizza `prune: false`, la risorsa Kubernetes è stata eliminata manualmente.
+
+Il Secret temporaneo è stato verificato come assente. Il Secret `sops-age` necessario alla decifratura è rimasto presente.
+
+### 13.4 Stato
+
+La configurazione SOPS + age è operativa e integrata in Flux.
+
+Non sono ancora stati introdotti segreti applicativi reali attraverso questo flusso.
+
+Restano da valutare il rafforzamento dei permessi RBAC sul Secret `sops-age` e le procedure di recupero della chiave privata.
+
+---
+
+## 14. Cifratura at-rest dei Secret in etcd — 21 dicembre 2026
+
+### 14.1 Obiettivo e preparazione
+
+È stata configurata la cifratura at-rest delle risorse Kubernetes di tipo Secret nel datastore etcd.
+
+Prima della modifica sono stati creati:
+
+- Uno snapshot etcd.
+- Una copia del manifest originale di `kube-apiserver`.
+- Una chiave AES-CBC da 32 byte.
+
+La chiave di cifratura è stata conservata separatamente in Bitwarden. I file di backup e la configurazione contenente la chiave sono protetti con permessi restrittivi sul control plane.
+
+### 14.2 Configurazione dell'API Server
+
+È stata creata la configurazione:
+
+`/etc/kubernetes/enc/encryption-config.yaml`
+
+Il provider configurato è `aescbc`, con provider `identity` come fallback per la lettura delle risorse non cifrate.
+
+Il manifest statico di `kube-apiserver` è stato modificato per:
+
+- Caricare la configurazione tramite `--encryption-provider-config`.
+- Montare in sola lettura la directory contenente la configurazione.
+- Rendere disponibile il file al container dell'API Server.
+
+Dopo la modifica, l'API Server è ripartito correttamente e il controllo `/readyz` ha restituito `ok`.
+
+### 14.3 Cifratura dei Secret esistenti
+
+È stato creato un Secret di prova e ne è stata verificata la rappresentazione direttamente in etcd.
+
+Il prefisso riscontrato è:
+
+`k8s:enc:aescbc:v1:key1:`
+
+Successivamente tutti i Secret esistenti sono stati riscritti tramite Kubernetes API, in modo da applicare la cifratura anche alle risorse già presenti.
+
+### 14.4 Verifica
+
+Il controllo diretto dei valori archiviati in etcd ha restituito 14 occorrenze del prefisso di cifratura.
+
+Il conteggio dei Secret tramite Kubernetes API ha restituito anch'esso 14 risorse.
+
+La verifica ha quindi confermato che tutti i 14 Secret presenti risultavano cifrati con il provider configurato.
+
+Sono stati inoltre verificati:
+
+- Entrambi i nodi Kubernetes in stato `Ready`.
+- Tutte le Kustomization Flux in stato `Ready`.
+- Tutti gli HelmRelease in stato `Ready`.
+- Il funzionamento di Vault ed External Secrets Operator, dopo il ripristino descritto nella sezione successiva.
+
+### 14.5 Backup e considerazioni
+
+Lo snapshot etcd e la copia del manifest originale dell'API Server sono conservati in una directory protetta sul control plane.
+
+La chiave AES è custodita separatamente.
+
+Lo snapshot etcd contiene dati sensibili e deve essere trattato come materiale riservato. Non deve essere inserito nel repository Git.
+
+La cifratura at-rest protegge i dati archiviati in etcd, ma non sostituisce le procedure di backup e recovery.
+
+---
+
+## 15. Problema di terminazione dei Pod e profilo AppArmor — 21 dicembre 2026
+
+### 15.1 Sintomo
+
+Dopo alcune operazioni di riconciliazione e riavvio dei workload sono stati rilevati diversi Pod bloccati nello stato `Terminating` sul nodo `gitops-worker`.
+
+Gli eventi Kubernetes riportavano errori `FailedKillPod`, con messaggi di runc relativi all'impossibilità di inviare segnali al processo del container per un problema di permessi.
+
+### 15.2 Diagnosi
+
+L'analisi dei log kernel sul worker ha evidenziato numerosi messaggi AppArmor `DENIED` associati al profilo:
+
+`cri-containerd.apparmor.d`
+
+L'operazione negata riguardava la ricezione del segnale `kill` da parte di `runc`.
+
+Nel file:
+
+`/etc/apparmor.d/cri-containerd.apparmor.d`
+
+era già presente una regola relativa alla ricezione del segnale `kill` da parte di `runc`.
+
+Anche il parsing del profilo mostrava la regola. Tuttavia, i log indicavano che il profilo effettivamente caricato continuava a negare l'operazione.
+
+### 15.3 Intervento
+
+Sul worker è stato ricaricato il profilo AppArmor:
+
+```bash
+sudo apparmor_parser -r /etc/apparmor.d/cri-containerd.apparmor.d
 
 ## Nota sulla cronologia
 
