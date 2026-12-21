@@ -1,0 +1,4 @@
+creation_rules:
+  - path_regex: kubernetes/platform/ops/secrets/.*\.ya?ml$
+    encrypted_regex: '^(data|stringData)$'
+    age: age1lenndxtva5qrhcrqvvdzp6uxgu350wuqy2pqk8dwdpy6hmz0ucnqtzxr5f
